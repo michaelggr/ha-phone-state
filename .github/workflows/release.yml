@@ -1,0 +1,63 @@
+name: Build & Release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'VERSION'
+      - 'ha_phone_state/**'
+      - 'scripts/**'
+      - '.github/workflows/**'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Prepare signing keystore
+        run: |
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/variants.jks"
+          ls -l "$RUNNER_TEMP/variants.jks"
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+
+      - name: Build Phone + Pad variants
+        run: |
+          set -euo pipefail
+          VERSION="$(tr -d ' \r\n' < VERSION)"
+          BT="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+          JAR="$ANDROID_HOME/platforms/android-33/android.jar"
+          if [ ! -f "$JAR" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-33" >/dev/null 2>&1 || true
+          fi
+          if [ ! -f "$JAR" ]; then
+            JAR="$(ls -d "$ANDROID_HOME"/platforms/android-*/android.jar | sort -V | tail -1)"
+          fi
+          echo "VERSION=$VERSION BT=$BT JAR=$JAR"
+          KEYSTORE="$RUNNER_TEMP/variants.jks" VERSION="$VERSION" \
+            HA_SDK="$ANDROID_HOME" HA_BT="$BT" HA_ANDROID_JAR="$JAR" \
+            bash scripts/build_variants.sh
+          ls -l dist/*.apk
+
+      - name: Publish GitHub Release
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          VERSION="$(tr -d ' \r\n' < VERSION)"
+          TAG="v$VERSION"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/*.apk --clobber
+          else
+            gh release create "$TAG" dist/*.apk \
+              --title "HA Phone State $TAG" \
+              --notes "自动构建发布：Phone / Pad 双变体 APK。模块设置页点「检查更新」即可发现并安装。"
+          fi
+# trigger rebuild
