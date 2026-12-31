@@ -1,0 +1,6 @@
+dist/
+variants.jks
+*.apk
+*.idsig
+*.class
+gen/
